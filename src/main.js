@@ -298,7 +298,7 @@ class LLMSettingsTranslator extends Plugin {
       this._logStatus('===== 插件已加载 (onload) v1.4.22 =====');
     } catch (e) { /* 忽略 */ }
 
-    this.ribbonIcon = this.addRibbonIcon('globe', '手动触发翻译', () => this.translateOpenModals(true, 5000));
+    // 【定制】已移除侧边栏地球图标：手动翻译请从插件设置页的「翻译测试」按钮触发。
     this.addSettingTab(new SettingsTab(this.app, this));
 
     // 直接 Hook 设置弹窗的打开 / 切换标签事件，确保打开瞬间即翻译（跨窗口也有效，
