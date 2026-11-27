@@ -27,7 +27,9 @@ const DEFAULT_SETTINGS = {
   stream: true, // 流式输出：开启后用 fetch 增量读取 SSE，连接持续保活、翻译量大时不易超时；关闭则走 requestUrl 非流式（超时随批大小自适应）
   timeoutSec: 0, // 请求超时(秒)：0 = 自适应（流式 5 分钟上限 / 非流式随批大小）；>0 则作为两种模式的统一硬上限
   batchSize: 25, // 每批翻译条数：超过此值自动拆分为多子批逐批请求（分治），缓解本地小模型对大批量（如 107 项）返回纯文本无 JSON 或超时
-  reasoningEffort: 'minimal' // 推理强度：默认 'minimal'（压低推理）。nemotron-3.5-lightning 等推理模型会在每条翻译前做长篇思考(占 90% token、致 300s 超时)；'minimal'/'none' 可大幅压低/关闭推理、从根上消除 300s 超时。设 'auto' 可强制不发送该参数（跟随服务默认）。若接口不支持该参数会被 400 拒绝，届时自动关闭并整批重试一次
+  reasoningEffort: 'minimal', // 推理强度：默认 'minimal'（压低推理）。nemotron-3.5-lightning 等推理模型会在每条翻译前做长篇思考(占 90% token、致 300s 超时)；'minimal'/'none' 可大幅压低/关闭推理、从根上消除 300s 超时。设 'auto' 可强制不发送该参数（跟随服务默认）。若接口不支持该参数会被 400 拒绝，届时自动关闭并整批重试一次
+  autoTranslate: false, // 【定制】默认关闭自动翻译：只有点地球图标 / 设置页「翻译当前设置页」按钮才翻译
+  bilingualMode: true   // 【定制】双语呈现：保留英文原文，在其后插入译文 span；关闭则沿用原版「译文替换原文」
 };
 
 const CHUNK = 150; // 单次翻译的文本条数上限（调大以减少请求次数，降低每请求重复的 system 提示词 token 开销）
@@ -261,7 +263,7 @@ function isMostlyEnglish(t) {
 // 被还原的英文则会被重新收集并重新翻译（由 guardRoot 守护与 2s 轮询兜底）。
 // 供 translateScope 与诊断 dry-run 共用。
 const SKIP_TAGS = ['SCRIPT', 'STYLE', 'CODE', 'INPUT', 'TEXTAREA', 'SELECT'];
-const SKIP_CSS = '.cm-editor, .markdown-source-view, .markdown-reading-view, .markdown-preview-view, .view-header, .workspace-tabs, .graph-view, .canvas-wrapper';
+const SKIP_CSS = '.cm-editor, .markdown-source-view, .markdown-reading-view, .markdown-preview-view, .view-header, .workspace-tabs, .graph-view, .canvas-wrapper, .llm-bilingual-zh';
 function collectTranslatableNodes(scopeEl) {
   const out = [];
   const walk = (el) => {
@@ -308,14 +310,14 @@ class LLMSettingsTranslator extends Plugin {
         const origOpen = st.open.bind(st);
         st.open = function () {
           const r = origOpen.apply(this, arguments);
-          setTimeout(() => self.translateOpenModals(false), 300);
+          setTimeout(() => { if (self._autoOn()) self.translateOpenModals(false); }, 300);
           return r;
         };
         if (typeof st.openTab === 'function') {
           const origOpenTab = st.openTab.bind(st);
           st.openTab = function () {
             const r = origOpenTab.apply(this, arguments);
-            setTimeout(() => self.translateOpenModals(false), 300);
+            setTimeout(() => { if (self._autoOn()) self.translateOpenModals(false); }, 300);
             return r;
           };
         }
@@ -404,11 +406,13 @@ class LLMSettingsTranslator extends Plugin {
     // 轮询兜底：设置窗口是独立 document，主窗口的 MutationObserver 观测不到它；
     // 用轮询跨 document 探测，确保任何窗口里已打开的设置弹窗都能被翻译到。
     // 自适应：空闲（无可翻译项）达阈值后降速至 15s，避免「一直在轮询」空耗。
+    // 【定制】恢复循环只做「缓存恢复」（不发网络请求），必须常驻，否则双语译文在 Obsidian 重绘后会消失。
+    // 真正发网络请求的自动翻译已在各触发点用 _autoOn() 拦住：手动模式下只有点按钮才会请求模型。
     this._setFastPoll();
     this._startRestoreLoop(); // 300ms 紧循环兜底恢复：根治切 tab / 重绘后变回英文
     this._startLongTextLoop(); // v1.4.21：60ms 长描述专项恢复（≥120 字符的说明文字）
-    // 初次加载后尝试一次（一般无弹窗，安全）
-    setTimeout(() => this.translateOpenModals(false), 2000);
+    // 初次加载后尝试一次（一般无弹窗，安全）——手动模式下不发请求
+    if (this._autoOn()) setTimeout(() => this.translateOpenModals(false), 2000);
     // 主动捕获设置 tab 切换：点击左侧导航即触发（debounce）翻译 / 恢复，
     // 弥补「切 tab 时 Obsidian 重建内容节点、旧 MutationObserver 失效」导致译文回退成英文的问题，
     // 使切回页面后中文即时恢复，不再等待轮询周期。
@@ -422,7 +426,7 @@ class LLMSettingsTranslator extends Plugin {
         if (this._tabClickTimer) clearTimeout(this._tabClickTimer);
         this._tabClickTimer = setTimeout(() => {
           try { this._rafRestore(); } catch (e2) { /* 忽略 */ }
-          if (!this.translating) this.translateOpenModals(false);
+          if (!this.translating && this._autoOn()) this.translateOpenModals(false); // 【定制】手动模式不自动翻译
         }, 300);
       }
     };
@@ -454,6 +458,7 @@ class LLMSettingsTranslator extends Plugin {
     const self = this;
     this.pollTimer = setInterval(() => {
       if (self.translating) return;
+      if (!self._autoOn()) return; // 【定制】手动模式：轮询不做自动翻译
       if (self._lastWorkTick === self._workCounter) {
         self._idlePolls = (self._idlePolls || 0) + 1;
         if (self._idlePolls >= 4) self._setSlowPoll();
@@ -472,6 +477,7 @@ class LLMSettingsTranslator extends Plugin {
     const self = this;
     this.pollTimer = setInterval(() => {
       if (self.translating) return;
+      if (!self._autoOn()) return; // 【定制】手动模式：轮询不做自动翻译
       self.translateOpenModals(false);
     }, 6000);
   }
@@ -519,7 +525,7 @@ class LLMSettingsTranslator extends Plugin {
             if (!t || t.length < 120) continue;          // 只管长描述，短项交给紧循环
             const trimmed = t.trim();
             const cn = self._transCache.get(self._ckey(trimmed));
-            if (cn && cn !== trimmed) { n.nodeValue = cn; restored++; }
+            if (cn && cn !== trimmed) { if (self._writeTranslation(n, cn)) restored++; }
           }
         }
         if (restored > 0 && self.settings && self.settings.debugMode) {
@@ -616,7 +622,7 @@ class LLMSettingsTranslator extends Plugin {
         // 存在未缓存英文且当前空闲 → 主动发起翻译（带 1.2s 节流）。
         // 之前紧循环只做缓存恢复、不翻新词，导致「切 tab 后新出现的英文」要等轮询（最慢 6s）才翻，
         // 观感就是"切回来先是英文、过一会儿才变中文"。这里补上即时翻译触发。
-        if (pending > 0 && !self.translating) {
+        if (pending > 0 && !self.translating && self._autoOn()) { // 【定制】手动模式：不因新出现的英文自动发请求
           const nowp = Date.now();
           if (nowp - (self._lastPendingTrigger || 0) > 1200) {
             self._lastPendingTrigger = nowp;
@@ -1065,7 +1071,7 @@ class LLMSettingsTranslator extends Plugin {
       try { self._applyCached(root); } catch (e) { /* 忽略 */ }
       if (self._guardTimer) clearTimeout(self._guardTimer);
       self._guardTimer = setTimeout(() => {
-        if (!self.translating) self.translateScope(root, false);
+        if (!self.translating && self._autoOn()) self.translateScope(root, false); // 【定制】手动模式：observer 只恢复缓存，不自动发请求
       }, 150);
     });
     try {
@@ -1085,6 +1091,43 @@ class LLMSettingsTranslator extends Plugin {
     }
   }
 
+  // 【定制】手动模式判定：autoTranslate=false 时，禁止一切「自动发起」的网络翻译。
+  // 手动入口（地球图标 / 设置页「翻译当前设置页」）不受此限制，仍可正常触发。
+  _autoOn() {
+    return !!(this.settings && this.settings.autoTranslate === true);
+  }
+
+  // 【定制】双语呈现：保留英文原文文本节点，紧随其后插入/更新一个译文 span，绝不覆盖原文。
+  // 返回 true 表示确实插入或更新了内容（供 restored / applied 计数使用）。
+  _applyBilingual(node, translation) {
+    try {
+      if (!node || !translation) return false;
+      const parent = node.parentNode;
+      if (!parent) return false;
+      let sib = node.nextSibling;
+      if (sib && sib.nodeType === 1 && sib.classList && sib.classList.contains('llm-bilingual-zh')) {
+        if (sib.textContent === translation) return false;
+        sib.textContent = translation;
+        return true;
+      }
+      const doc = node.ownerDocument || document;
+      const span = doc.createElement('span');
+      span.className = 'llm-bilingual-zh';
+      span.style.cssText = 'color:var(--text-accent,#7f6df2);font-size:0.92em;margin-left:0.5em;';
+      span.textContent = translation;
+      parent.insertBefore(span, node.nextSibling);
+      return true;
+    } catch (e) { return false; }
+  }
+
+  // 【定制】统一写回入口：双语模式走 _applyBilingual（插 span 保留原文），否则沿用原版替换 nodeValue
+  _writeTranslation(node, text) {
+    if (this.settings && this.settings.bilingualMode) return this._applyBilingual(node, text);
+    const changed = (node.nodeValue !== text);
+    node.nodeValue = text;
+    return changed;
+  }
+
   // 即时重翻（无网络、同步）：用翻译缓存把「被 Obsidian 重绘还原成英文」的实时节点立刻翻回中文。
   // 必须在 MutationObserver 回调里同步调用，才能在 Obsidian 下一次重绘前抢先落地。
   // 缓存 english->chinese 由 translateScope 在网络翻译成功后写入；首次翻译后任何还原都会被即时恢复。
@@ -1098,7 +1141,7 @@ class LLMSettingsTranslator extends Plugin {
         const ck = this._ckey(t);
         if (t && this._transCache.has(ck)) {
           const cn = this._transCache.get(ck);
-          if (cn && cn !== t) { n.nodeValue = cn; applied++; }
+          if (cn && cn !== t) { if (this._writeTranslation(n, cn)) applied++; }
         }
       }
     } catch (e) { /* 忽略 */ }
@@ -1262,7 +1305,7 @@ class LLMSettingsTranslator extends Plugin {
       const ck = this._ckey(t);
       if (this._transCache && this._transCache.has(ck)) {
         const cn = this._transCache.get(ck);
-        if (cn && cn !== t) { n.nodeValue = cn; restored++; } // 即时恢复（含预置词条），无需网络
+        if (cn && cn !== t) { if (this._writeTranslation(n, cn)) restored++; } // 即时恢复（含预置词条），无需网络
       } else if (this._refused && this._refused.has(ck)) {
         // 模型已确认不愿翻译该词：跳过，避免反复空跑慢速本地模型
       } else if (this._looksLikeNonTranslatable(t)) {
@@ -1310,7 +1353,7 @@ class LLMSettingsTranslator extends Plugin {
           const forced = this._isZh() && NAME_DICT[srcText];
           if (forced) tr = NAME_DICT[srcText];
           if (tr && tr !== srcText) {
-            node.nodeValue = tr;
+            this._writeTranslation(node, tr);
             if (this._refuseCount) this._refuseCount.delete(this._ckey(srcText)); // 译出即清零拒翻计数，避免历史误判累积
             if (this._transCache) {
               // 动态文本（日期/文件名/超长）不入缓存，避免挤掉常规设置文案、导致插件更新后常规项被淘汰而重翻
@@ -1368,7 +1411,7 @@ class LLMSettingsTranslator extends Plugin {
             const ck = this._ckey(t);
             if (t && this._transCache && this._transCache.has(ck)) {
               const cn = this._transCache.get(ck);
-              if (cn && cn !== t) n.nodeValue = cn;
+              if (cn && cn !== t) this._writeTranslation(n, cn);
             }
           }
         } catch (e) { /* 忽略 */ }
@@ -1376,18 +1419,24 @@ class LLMSettingsTranslator extends Plugin {
       reapplyCached();
       // 硬兜底：若实时 DOM 仍有英文（写回瞬间又被重绘 / 首抓命中旧节点），立刻再重抓重翻最多 4 次
       // （每次间隔 150ms），最大努力把中文落到活节点。这是「写回落地」的最后一道保险。
-      for (let k = 0; k < 4; k++) {
-        const liveNow = this._liveEnCount(scopeEl);
-        if (liveNow === 0) break;
-        await new Promise((r) => setTimeout(r, 150));
-        reapplyCached();
+      // 【定制】双语模式下原文英文本就保留在 DOM 中，无需以「英文数归零」为目标反复重扫。
+      const bilingual = !!(this.settings && this.settings.bilingualMode);
+      if (!bilingual) {
+        for (let k = 0; k < 4; k++) {
+          const liveNow = this._liveEnCount(scopeEl);
+          if (liveNow === 0) break;
+          await new Promise((r) => setTimeout(r, 150));
+          reapplyCached();
+        }
       }
       if (done > 0) {
         const liveEn = this._liveEnCount(scopeEl);
         this._logStatus('translateScope 成功: done=' + done + '/' + total + ' 实时仍英文=' + liveEn);
-        const tail = liveEn === 0
-          ? '；本次写回已全部落地为中文 ✓'
-          : ('；仍有 ' + liveEn + ' 项未翻译（多为模型保留的专有名词）');
+        const tail = bilingual
+          ? '；已按双语呈现（英文原文保留 + 译文对照）✓'
+          : (liveEn === 0
+            ? '；本次写回已全部落地为中文 ✓'
+            : ('；仍有 ' + liveEn + ' 项未翻译（多为模型保留的专有名词）'));
         const tk = this._tokens || { total: 0, calls: 0 };
         const batchTok = tk.total - _t0;        // 本次（这次翻译动作）消耗
         const batchCalls = tk.calls - _c0;      // 本次 HTTP 请求次数
@@ -1922,12 +1971,12 @@ class SettingsTab extends PluginSettingTab {
     help.setAttribute('style', 'background: var(--background-secondary); border: 1px solid var(--background-modifier-border); border-radius: 8px; padding: 12px 14px; margin: 6px 0 18px; font-size: var(--font-ui-smaller); line-height: 1.65; color: var(--text-muted);');
     help.createEl('div', { text: '使用说明', attr: { style: 'font-weight: 600; color: var(--text-normal); margin-bottom: 6px; font-size: var(--font-ui-small);' } });
     const helpLines = [
-      '• 前提条件：LLM可正常连接，可点击测试连接按钮确认在线。',
-      '• 自动翻译：打开任意设置弹窗（插件 / 核心设置）后，约 2 秒内英文会自动翻译成中文，无需点击任何按钮。',
-      '• 目标语言：默认翻译成简体中文，可在「目标语言」改为任意语言，修改后重新打开设置弹窗生效。',
-      '• 手动触发（可选）：也可点击功能区中的地球图标手动触发翻译。',
-      '• 作用范围：只翻译设置页面内的文字，主界面与笔记正文不受影响。',
-      '• 节省策略：翻译缓存与拒翻词均已持久化（cache.json / refused.json），跨会话/重启复用，不再重复消耗；空闲时轮询自动降速至 15 秒。每次翻译的 token 消耗会在翻译提示中显示。'
+      '• 前提条件：LLM 可正常连接，可点击「测试连接」按钮确认在线。',
+      '• 【定制】手动翻译（默认）：关闭「自动翻译」后，只有点左侧地球图标或下方「翻译当前设置页」按钮才会翻译。',
+      '• 【定制】双语呈现（默认开启）：保留英文原文，在其后追加译文；关闭后为原版的「译文替换原文」。',
+      '• 目标语言：默认翻译成简体中文，可在「目标语言」改为任意语言。',
+      '• 作用范围：只翻译设置页面内的文字，主界面与笔记正文不受影响，不修改任何插件文件。',
+      '• 节省策略：翻译结果持久化到 cache.json，跨会话/重启复用，重复打开设置页不再消耗 token。'
     ];
     helpLines.forEach((line) => help.createEl('p', { text: line, attr: { style: 'margin: 3px 0;' } }));
 
@@ -2038,10 +2087,31 @@ class SettingsTab extends PluginSettingTab {
         }));
 
     new Setting(containerEl)
-      .setName('翻译测试')
-      .setDesc('立即翻译当前页面进行测试，完成后将出现提示语。')
+      .setName('自动翻译')
+      .setDesc('【定制】关闭（默认）：只在点左侧地球图标或下方按钮时翻译，打开设置页不会自动发请求。开启：恢复原版行为，打开设置页 2 秒后自动翻译。')
+      .addToggle(toggle => toggle
+        .setValue(this.plugin.settings.autoTranslate === true)
+        .onChange(async (v) => {
+          this.plugin.settings.autoTranslate = v;
+          await this.plugin.saveSettings();
+        }));
+
+    new Setting(containerEl)
+      .setName('双语呈现')
+      .setDesc('【定制】开启（默认）：保留英文原文，在后面追加译文，二者对照显示。关闭：译文直接替换原文（原版行为）。切换后建议重新点一次翻译。')
+      .addToggle(toggle => toggle
+        .setValue(this.plugin.settings.bilingualMode !== false)
+        .onChange(async (v) => {
+          this.plugin.settings.bilingualMode = v;
+          await this.plugin.saveSettings();
+          new Notice('已切换' + (v ? '双语呈现' : '替换原文') + '，请重新打开设置页并点地球图标翻译。');
+        }));
+
+    new Setting(containerEl)
+      .setName('翻译当前设置页')
+      .setDesc('【手动入口】立即翻译当前打开的设置弹窗，不修改任何文件。')
       .addButton(btn => btn
-        .setButtonText('翻译测试')
+        .setButtonText('翻译当前设置页')
         .onClick(() => this.plugin.translateOpenModals(true, 5000)));
 
     new Setting(containerEl)
