@@ -20,9 +20,9 @@
 	--lt-ink-faint: #9a7550;
 	--lt-line: rgba(139, 69, 19, 0.25);
 	--lt-line-strong: rgba(139, 69, 19, 0.4);
-	--lt-font-display: "Playfair Display", Georgia, "Songti SC", "SimSun", "Noto Serif SC", serif;
+	--lt-font-display: "Inter", "PingFang SC", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
 	--lt-font-body: "Inter", "PingFang SC", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
-	--lt-tracking: 0.16em;
+	--lt-tracking: normal;
 	--lt-ease: 300ms ease-out;
 
 	/* 在设置页内改写 Obsidian 的主题变量，原生控件也融入纸面。 */
@@ -87,8 +87,8 @@
 	font-size: 13px;
 	font-weight: 500;
 	line-height: 1.4;
-	letter-spacing: var(--lt-tracking);
-	text-transform: uppercase;
+	letter-spacing: normal;
+	text-transform: none;
 }
 
 .lt-title {
@@ -98,8 +98,8 @@
 	font-size: clamp(28px, 4vw, 40px);
 	font-weight: 900;
 	line-height: 1.15;
-	letter-spacing: 0.06em;
-	text-transform: uppercase;
+	letter-spacing: normal;
+	text-transform: none;
 }
 
 .lt-meta {
@@ -119,15 +119,15 @@
 	font-size: 12px;
 	font-weight: 500;
 	line-height: 1.4;
-	letter-spacing: var(--lt-tracking);
-	text-transform: uppercase;
+	letter-spacing: normal;
+	text-transform: none;
 	box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3);
 }
 
 .lt-meta-text {
 	color: var(--lt-ink-muted);
 	font-size: 13px;
-	letter-spacing: 0.08em;
+	letter-spacing: normal;
 }
 
 .lt-ticker {
@@ -173,8 +173,8 @@
 	font-size: 18px;
 	font-weight: 700;
 	line-height: 1.25;
-	letter-spacing: 0.12em;
-	text-transform: uppercase;
+	letter-spacing: normal;
+	text-transform: none;
 }
 
 .lt-chip {
@@ -186,8 +186,8 @@
 	font-size: 12px;
 	font-weight: 500;
 	line-height: 1.5;
-	letter-spacing: var(--lt-tracking);
-	text-transform: uppercase;
+	letter-spacing: normal;
+	text-transform: none;
 }
 
 .lt-card-body {
@@ -251,7 +251,7 @@
 	font-size: 16px;
 	font-weight: 700;
 	line-height: 1.4;
-	letter-spacing: 0.02em;
+	letter-spacing: normal;
 }
 
 .llm-translator-settings .setting-item-description {
@@ -344,8 +344,8 @@
 	font-size: 13px;
 	font-weight: 500;
 	line-height: 1.4;
-	letter-spacing: var(--lt-tracking);
-	text-transform: uppercase;
+	letter-spacing: normal;
+	text-transform: none;
 	box-shadow: none;
 	cursor: pointer;
 	transition: background-color var(--lt-ease), border-color var(--lt-ease), color var(--lt-ease), opacity var(--lt-ease);
@@ -432,8 +432,8 @@
 	font-size: 12px;
 	font-weight: 500;
 	line-height: 1.4;
-	letter-spacing: var(--lt-tracking);
-	text-transform: uppercase;
+	letter-spacing: normal;
+	text-transform: none;
 }
 
 .lt-stat-value {
@@ -473,7 +473,7 @@
 	color: var(--lt-ink-muted);
 	font-family: var(--lt-font-display);
 	font-size: 13px;
-	letter-spacing: 0.1em;
+	letter-spacing: normal;
 	text-align: center;
 }
 
