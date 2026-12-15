@@ -1,7 +1,7 @@
 {
 	"id": "llm-settings-translator",
 	"name": "LLM Settings Translator",
-	"version": "1.5.0",
+	"version": "1.5.1",
 	"minAppVersion": "1.4.0",
 	"description": "使用任意 OpenAI 兼容 LLM 手动翻译 Obsidian 设置弹窗内的界面文字，支持双语对照、自定义术语与本机缓存。",
 	"author": "lindongyan1992",

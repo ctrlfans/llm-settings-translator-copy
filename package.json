@@ -1,6 +1,6 @@
 {
   "name": "llm-settings-translator",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "description": "用 OpenAI 兼容 LLM 手动翻译 Obsidian 设置弹窗内的英文文本（双语对照、自定义术语、持久缓存）",
   "main": "main.js",
   "scripts": {

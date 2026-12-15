@@ -2113,16 +2113,15 @@ class SettingsTab extends PluginSettingTab {
     const helpList = help.createEl('ul', { cls: 'lt-help-list' });
     helpLines.forEach((line) => helpList.createEl('li', { text: line }));
 
-    const section = (title, chip) => {
+    const section = (title) => {
       const card = page.createDiv({ cls: 'lt-card' });
       const head = card.createDiv({ cls: 'lt-card-head' });
       head.createDiv({ cls: 'lt-card-title', text: title });
-      if (chip) head.createSpan({ cls: 'lt-chip', text: chip });
       return card.createDiv({ cls: 'lt-card-body' });
     };
 
     // ---------- 连接与模型 ----------
-    const conn = section('连接与模型', '01');
+    const conn = section('连接与模型');
     new Setting(conn)
       .setName('API 端点（Endpoint）')
       .setDesc('OpenAI 兼容接口，需要包含完整的 /chat/completions 路径。')
@@ -2228,7 +2227,7 @@ class SettingsTab extends PluginSettingTab {
         }));
 
     // ---------- 翻译方式 ----------
-    const mode = section('翻译方式', '02');
+    const mode = section('翻译方式');
     new Setting(mode)
       .setName('自动翻译')
       .setDesc('关闭（默认）：只在点击「翻译当前设置页」或执行命令时翻译，打开设置页不会自动发请求。开启：恢复自动模式，打开或切换设置页后约 2 秒自动翻译。')
@@ -2241,7 +2240,7 @@ class SettingsTab extends PluginSettingTab {
 
     new Setting(mode)
       .setName('双语呈现')
-      .setDesc('开启（默认）：保留英文原文，在其后以橄榄色细线追加译文，二者对照显示。关闭：译文直接替换原文。切换后请重新点一次翻译。')
+      .setDesc('开启（默认）：保留英文原文，在其后以主题细线追加译文，二者对照显示。关闭：译文直接替换原文。切换后请重新点一次翻译。')
       .addToggle(toggle => toggle
         .setValue(plugin.settings.bilingualMode !== false)
         .onChange(async (v) => {
@@ -2258,7 +2257,7 @@ class SettingsTab extends PluginSettingTab {
         .onClick(() => plugin.translateOpenModals(true, 5000)));
 
     // ---------- 自定义术语 ----------
-    const terms = section('自定义术语表', '03');
+    const terms = section('自定义术语表');
     new Setting(terms)
       .setName('术语（每行一条）')
       .setDesc('格式：原文=译文。以 # 开头的行为注释。例如：Conda=环境管理。保存后立即生效，自定义术语优先于模型与内置词条；内置词条同时作为默认回退。')
@@ -2274,7 +2273,7 @@ class SettingsTab extends PluginSettingTab {
       });
 
     // ---------- 性能与诊断 ----------
-    const perf = section('性能与诊断', '04');
+    const perf = section('性能与诊断');
     new Setting(perf)
       .setName('流式输出（Stream）')
       .setDesc('默认开启：用 fetch 增量读取 SSE，连接持续保活，翻译量大时不易超时；关闭则走 requestUrl 非流式（超时随批大小自适应）。端点不支持流式或受 CORS 限制时会自动回退非流式。')
@@ -2350,7 +2349,7 @@ class SettingsTab extends PluginSettingTab {
         .onClick(() => void plugin.diagnoseDom()));
 
     // ---------- 运行状态 ----------
-    const stats = section('运行状态', '05');
+    const stats = section('运行状态');
     const tk = plugin._tokens || { prompt: 0, completion: 0, total: 0, calls: 0 };
     const cs = plugin.cacheStats ? plugin.cacheStats() : { total: 0, current: 0, refused: 0 };
     const grid = stats.createDiv({ cls: 'lt-stats' });
