@@ -2240,7 +2240,7 @@ class SettingsTab extends PluginSettingTab {
 
     new Setting(mode)
       .setName('双语呈现')
-      .setDesc('开启（默认）：保留英文原文，在其后以主题细线追加译文，二者对照显示。关闭：译文直接替换原文。切换后请重新点一次翻译。')
+      .setDesc('开启（默认）：保留英文原文，在其后以主题强调色追加译文，二者对照显示。关闭：译文直接替换原文。切换后请重新点一次翻译。')
       .addToggle(toggle => toggle
         .setValue(plugin.settings.bilingualMode !== false)
         .onChange(async (v) => {
