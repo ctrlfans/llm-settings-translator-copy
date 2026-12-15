@@ -18,6 +18,9 @@ const { Plugin, PluginSettingTab, Setting, requestUrl, Notice } = require('obsid
 // 不会因 1 次异常就被永久屏蔽，而是在重试中译出并清零计数；只有「连续 N 次都翻不出」才认定模型真不愿翻。
 const REFUSE_STRIKES = 5;
 
+// 插件版本：用于刊头印章与调试横幅，一处修改即可。
+const PLUGIN_VERSION = '1.5.0';
+
 const DEFAULT_SETTINGS = {
   endpoint: 'http://127.0.0.1:11434/v1/chat/completions', // 默认 Ollama 的 OpenAI 兼容端点，可换成任意 OpenAI 兼容服务
   apiKey: '',
@@ -29,7 +32,8 @@ const DEFAULT_SETTINGS = {
   batchSize: 25, // 每批翻译条数：超过此值自动拆分为多子批逐批请求（分治），缓解本地小模型对大批量（如 107 项）返回纯文本无 JSON 或超时
   reasoningEffort: 'minimal', // 推理强度：默认 'minimal'（压低推理）。nemotron-3.5-lightning 等推理模型会在每条翻译前做长篇思考(占 90% token、致 300s 超时)；'minimal'/'none' 可大幅压低/关闭推理、从根上消除 300s 超时。设 'auto' 可强制不发送该参数（跟随服务默认）。若接口不支持该参数会被 400 拒绝，届时自动关闭并整批重试一次
   autoTranslate: false, // 【定制】默认关闭自动翻译：只有点地球图标 / 设置页「翻译当前设置页」按钮才翻译
-  bilingualMode: true   // 【定制】双语呈现：保留英文原文，在其后插入译文 span；关闭则沿用原版「译文替换原文」
+  bilingualMode: true,  // 【定制】双语呈现：保留英文原文，在其后插入译文 span；关闭则沿用原版「译文替换原文」
+  customTerms: ''       // 自定义术语表：每行一条「原文=译文」，以 # 开头为注释；优先于模型与内置词条
 };
 
 const CHUNK = 150; // 单次翻译的文本条数上限（调大以减少请求次数，降低每请求重复的 system 提示词 token 开销）
@@ -176,6 +180,23 @@ function normalizeTargetLang(raw) {
   return lang;
 }
 
+// 解析自定义术语表：每行一条「原文=译文」（也支持全角＝），以 # 开头的行视为注释。
+// 返回「原文 → 译文」映射；异常行忽略，不影响其它条目。
+function parseCustomTerms(raw) {
+  const map = {};
+  if (!raw || typeof raw !== 'string') return map;
+  raw.split(/\r?\n/).forEach((line) => {
+    const s = line.trim();
+    if (!s || s.charAt(0) === '#') return;
+    const di = s.search(/[=＝]/);
+    if (di <= 0) return;
+    const from = s.slice(0, di).trim();
+    const to = s.slice(di + 1).trim();
+    if (from && to) map[from] = to;
+  });
+  return map;
+}
+
 // 设置页「目标语言」下拉的常用语言选项；不在列表内的语言可走「自定义…」手动输入
 const COMMON_LANGS = [
   '简体中文', 'English', '日本語', '한국어', 'Français', 'Deutsch', 'Español',
@@ -291,22 +312,40 @@ function collectTranslatableNodes(scopeEl) {
 class LLMSettingsTranslator extends Plugin {
   async onload() {
     await this.loadSettings();
+    // 术语表：内置词条 + 用户自定义术语；自定义优先。
+    this._glossary = this._buildGlossary();
 
     // 重载证明：插件一加载就立刻往 diag_status.txt 写版本横幅。只要用户重载/重启成功，
-    // 这个文件就会立刻出现并带 v0.3.14，一眼确认新代码是否真的跑起来（不再需要开设置才生成）。
+    // 这个文件就会立刻出现并带当前版本号，一眼确认新代码是否真的跑起来（不再需要开设置才生成）。
     try {
-      this._logStatus('===== 插件已加载 (onload) v1.4.22 =====');
+      this._logStatus('===== 插件已加载 (onload) v' + PLUGIN_VERSION + ' =====');
     } catch (e) { /* 忽略 */ }
 
-    // 【定制】已移除侧边栏地球图标：手动翻译请从插件设置页的「翻译测试」按钮触发。
+    // 【定制】已移除侧边栏地球图标：手动翻译请从插件设置页的「翻译当前设置页」按钮触发。
     this.addSettingTab(new SettingsTab(this.app, this));
+
+    // 命令面板入口：手动触发与清空缓存（不依赖侧边栏按钮）。
+    try {
+      this.addCommand({
+        id: 'translate-open-settings',
+        name: '翻译当前打开的设置页',
+        callback: () => { void this.translateOpenModals(true, 5000); }
+      });
+      this.addCommand({
+        id: 'clear-translation-cache',
+        name: '清空翻译缓存',
+        callback: () => { this.clearTranslationCache(); }
+      });
+    } catch (e) { /* 旧版本环境无 addCommand 时忽略 */ }
 
     // 直接 Hook 设置弹窗的打开 / 切换标签事件，确保打开瞬间即翻译（跨窗口也有效，
     // 因为 app.setting 是共享单例，任何窗口打开设置都会经过这里）。仅在首次 onload 时包装一次。
+    // 保存原始方法引用，卸载时恢复，避免禁用插件后仍残留旧钩子。
     try {
       const st = this.app.setting;
       if (st && typeof st.open === 'function' && !st.__llmHooked) {
         const self = this;
+        this._origSettingOpen = st.open;
         const origOpen = st.open.bind(st);
         st.open = function () {
           const r = origOpen.apply(this, arguments);
@@ -314,6 +353,7 @@ class LLMSettingsTranslator extends Plugin {
           return r;
         };
         if (typeof st.openTab === 'function') {
+          this._origSettingOpenTab = st.openTab;
           const origOpenTab = st.openTab.bind(st);
           st.openTab = function () {
             const r = origOpenTab.apply(this, arguments);
@@ -396,6 +436,8 @@ class LLMSettingsTranslator extends Plugin {
     } catch (e) { /* 载入失败不影响主流程 */ }
     if (refusedDirty) void this._flushRefused(); // 净化后落盘，避免下次卸载 flush 又把误伤写回
     void this._writeRefused();
+    // 术语表（自定义 + 内置）写入内存缓存：命中术语的文本无需等待模型即可立即显示译文。
+    this._applyGlossaryToCache();
     // 看门狗：若翻译锁异常卡死（如模型请求挂起）超过 15 秒，强制释放，避免所有翻译被永久阻断
     this._watchDog = setInterval(() => {
       if (this.translating && this._translateStart && (Date.now() - this._translateStart > 15000)) {
@@ -444,9 +486,87 @@ class LLMSettingsTranslator extends Plugin {
     if (this._guardObsMap) { for (const obs of this._guardObsMap.values()) { try { obs.disconnect(); } catch (e) {} } }
     if (this._tabClickHandler) { try { document.removeEventListener('click', this._tabClickHandler, true); } catch (e) {} }
     if (this._guardTimer) clearTimeout(this._guardTimer);
+    this._restoreSettingHooks();
     // 卸载时把当前缓存落盘，保证下次启动能复用（异步，内部已捕获异常）
     void this._flushCache();
     void this._flushRefused();
+  }
+
+  // 恢复被本插件包装过的 app.setting.open / openTab，防止禁用插件后残留旧钩子。
+  _restoreSettingHooks() {
+    try {
+      const st = this.app.setting;
+      if (!st || !st.__llmHooked) return;
+      if (this._origSettingOpen) st.open = this._origSettingOpen;
+      if (this._origSettingOpenTab) st.openTab = this._origSettingOpenTab;
+      st.__llmHooked = false;
+    } catch (e) { /* 忽略 */ }
+  }
+
+  // 读取用户自定义术语表（未包含内置词条）。
+  _buildGlossary() {
+    return parseCustomTerms(this.settings && this.settings.customTerms);
+  }
+
+  // 查询某条原文应强制采用的译文：自定义术语优先，其次中文模式下的内置词条。
+  _glossaryValue(srcText) {
+    const g = this._glossary || {};
+    if (Object.prototype.hasOwnProperty.call(g, srcText)) return g[srcText];
+    if (this._isZh() && Object.prototype.hasOwnProperty.call(NAME_DICT, srcText)) return NAME_DICT[srcText];
+    return undefined;
+  }
+
+  // 把术语表写入内存缓存（自定义优先于内置词条），使术语命中时零延迟显示。
+  _applyGlossaryToCache() {
+    if (!this._transCache) this._transCache = new Map();
+    const g = this._glossary || {};
+    for (const k in g) {
+      if (Object.prototype.hasOwnProperty.call(g, k)) this._transCache.set(this._ckey(k), g[k]);
+    }
+    if (this._isZh()) {
+      for (const k in NAME_DICT) {
+        if (Object.prototype.hasOwnProperty.call(NAME_DICT, k) && !Object.prototype.hasOwnProperty.call(g, k)) {
+          this._transCache.set(this._ckey(k), NAME_DICT[k]);
+        }
+      }
+    }
+  }
+
+  // 设置页修改术语表后调用：重建映射、刷新缓存并落盘。
+  // 被删除或改写的旧术语，其旧的强制译文会从缓存中移除，避免继续覆盖模型结果。
+  refreshGlossary() {
+    const prev = this._glossary || {};
+    const next = this._buildGlossary();
+    for (const k of Object.keys(prev)) {
+      if (Object.prototype.hasOwnProperty.call(next, k)) continue;
+      const ck = this._ckey(k);
+      if (this._transCache && this._transCache.get(ck) === prev[k]) this._transCache.delete(ck);
+    }
+    this._glossary = next;
+    this._applyGlossaryToCache();
+    this._saveCache();
+  }
+
+  // 清空翻译缓存（保留当前生效的术语表预置项）。
+  clearTranslationCache() {
+    this._transCache = new Map();
+    this._applyGlossaryToCache();
+    void this._flushCache();
+    new Notice('翻译缓存已清空，后续翻译将重新请求模型。');
+  }
+
+  // 当前缓存统计，供设置页展示。
+  cacheStats() {
+    const cache = this._transCache || new Map();
+    const lang = normalizeTargetLang(this.settings && this.settings.targetLang);
+    const prefix = lang + '::';
+    let current = 0;
+    for (const k of cache.keys()) { if (k.indexOf(prefix) === 0) current++; }
+    return {
+      total: cache.size,
+      current,
+      refused: this._refused ? this._refused.size : 0
+    };
   }
 
   // 轮询：快速档（2s）与慢速档（15s）之间自适应切换。仅在真正翻译出新译文时回到快速档，
@@ -764,7 +884,7 @@ class LLMSettingsTranslator extends Plugin {
     const s = this.settings;
     if (!s.endpoint) throw new Error('未填写 API 端点');
     const body = {
-      model: s.model || 'hy3',
+      model: s.model || 'qwen2.5:7b',
       messages: [
         { role: 'system', content: 'You are a helpful assistant. Reply concisely.' },
         { role: 'user', content: 'Reply with the single word: OK' }
@@ -772,14 +892,14 @@ class LLMSettingsTranslator extends Plugin {
       temperature: 0,
       stream: false
     };
+    const headers = { 'Content-Type': 'application/json' };
+    // 仅填写了 API Key 才附带 Authorization，避免部分本地服务因空 Bearer 拒绝请求。
+    if (s.apiKey) headers['Authorization'] = 'Bearer ' + s.apiKey;
     const resp = await withTimeout(requestUrl({
       url: s.endpoint,
       method: 'POST',
       contentType: 'application/json',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer ' + (s.apiKey || '')
-      },
+      headers,
       body: JSON.stringify(body)
     }), 15000, '测试连接');
     if (resp.status < 200 || resp.status >= 300) throw new Error('HTTP ' + resp.status);
@@ -1113,7 +1233,6 @@ class LLMSettingsTranslator extends Plugin {
       const doc = node.ownerDocument || document;
       const span = doc.createElement('span');
       span.className = 'llm-bilingual-zh';
-      span.style.cssText = 'color:var(--text-accent,#7f6df2);font-size:0.92em;margin-left:0.5em;';
       span.textContent = translation;
       parent.insertBefore(span, node.nextSibling);
       return true;
@@ -1349,9 +1468,10 @@ class LLMSettingsTranslator extends Plugin {
         sliceNodes.forEach((node, j) => {
           const srcText = (sliceTexts[j] || '').trim();
           let tr = trans[String(j)] != null ? trans[String(j)] : (trans[j] != null ? trans[j] : null);
-          // 已知词条强制覆盖：仅中文目标生效（NAME_DICT 是中文专用词条），确保专有名词一定翻中文
-          const forced = this._isZh() && NAME_DICT[srcText];
-          if (forced) tr = NAME_DICT[srcText];
+          // 术语强制覆盖：自定义术语优先，其次中文模式下的内置词条，确保专有名词一定按术语翻译
+          const forcedValue = this._glossaryValue(srcText);
+          const forced = !!forcedValue;
+          if (forcedValue) tr = forcedValue;
           if (tr && tr !== srcText) {
             this._writeTranslation(node, tr);
             if (this._refuseCount) this._refuseCount.delete(this._ckey(srcText)); // 译出即清零拒翻计数，避免历史误判累积
@@ -1719,10 +1839,9 @@ class LLMSettingsTranslator extends Plugin {
       return b;
     };
     let body = buildBody();
-    const headers = {
-      'Content-Type': 'application/json',
-      'Authorization': 'Bearer ' + (s.apiKey || '')
-    };
+    const headers = { 'Content-Type': 'application/json' };
+    // 仅填写了 API Key 才附带 Authorization，兼容不认空 Bearer 的本地服务。
+    if (s.apiKey) headers['Authorization'] = 'Bearer ' + s.apiKey;
     const userMs = (s.timeoutSec > 0) ? s.timeoutSec * 1000 : 0;
     // 流式超时自适应：本地模型逐条思考很慢，固定 300s 既易误杀也空等；按条数给更合理上限，
     // 用户显式 timeoutSec 仍为硬上限。
@@ -1963,74 +2082,96 @@ class SettingsTab extends PluginSettingTab {
 
   display() {
     const { containerEl } = this;
+    const plugin = this.plugin;
     containerEl.empty();
-    containerEl.createEl('h2', { text: 'LLM Settings Translator' });
+    containerEl.addClass('llm-translator-settings');
 
-    // 使用说明卡片（放在最顶部，方便用户一眼看到）
-    const help = containerEl.createEl('div', { cls: 'llm-translator-help' });
-    help.setAttribute('style', 'background: var(--background-secondary); border: 1px solid var(--background-modifier-border); border-radius: 8px; padding: 12px 14px; margin: 6px 0 18px; font-size: var(--font-ui-smaller); line-height: 1.65; color: var(--text-muted);');
-    help.createEl('div', { text: '使用说明', attr: { style: 'font-weight: 600; color: var(--text-normal); margin-bottom: 6px; font-size: var(--font-ui-small);' } });
+    const page = containerEl.createDiv({ cls: 'lt-page' });
+
+    // ---------- 刊头 ----------
+    const masthead = page.createDiv({ cls: 'lt-masthead' });
+    masthead.createDiv({ cls: 'lt-kicker', text: 'OBSIDIAN 设置弹窗翻译器' });
+    masthead.createEl('h1', { cls: 'lt-title', text: 'LLM Settings Translator' });
+    const meta = masthead.createDiv({ cls: 'lt-meta' });
+    meta.createSpan({ cls: 'lt-stamp', text: 'v' + PLUGIN_VERSION });
+    meta.createSpan({ cls: 'lt-meta-text', text: '手动触发 · 双语对照 · 术语可配 · 本地缓存' });
+    masthead.createDiv({ cls: 'lt-ticker' });
+
+    // ---------- 使用说明 ----------
+    const help = page.createDiv({ cls: 'lt-card lt-help' });
+    const helpHead = help.createDiv({ cls: 'lt-card-head' });
+    helpHead.createDiv({ cls: 'lt-card-title', text: '使用说明' });
+    helpHead.createSpan({ cls: 'lt-chip', text: '先读这里' });
     const helpLines = [
-      '• 前提条件：LLM 可正常连接，可点击「测试连接」按钮确认在线。',
-      '• 【定制】手动翻译（默认）：关闭「自动翻译」后，只有点左侧地球图标或下方「翻译当前设置页」按钮才会翻译。',
-      '• 【定制】双语呈现（默认开启）：保留英文原文，在其后追加译文；关闭后为原版的「译文替换原文」。',
-      '• 目标语言：默认翻译成简体中文，可在「目标语言」改为任意语言。',
-      '• 作用范围：只翻译设置页面内的文字，主界面与笔记正文不受影响，不修改任何插件文件。',
-      '• 节省策略：翻译结果持久化到 cache.json，跨会话/重启复用，重复打开设置页不再消耗 token。'
+      '前提条件：LLM 可正常连接，可点击下方「测试连接」按钮确认在线。',
+      '手动翻译（默认）：关闭「自动翻译」后，只有点下方「翻译当前设置页」按钮或命令面板「翻译当前打开的设置页」才会翻译。',
+      '双语呈现（默认开启）：保留英文原文，在其后追加译文；关闭后为「译文替换原文」。',
+      '目标语言：默认简体中文，可在「目标语言」改为任意语言；各语言缓存独立，互不串用。',
+      '作用范围：只翻译设置页面内的文字，主界面与笔记正文不受影响，不修改任何插件文件。',
+      '节省策略：翻译结果持久化到 cache.json，跨会话与重启复用；也可在「自定义术语」中固定常用译文。'
     ];
-    helpLines.forEach((line) => help.createEl('p', { text: line, attr: { style: 'margin: 3px 0;' } }));
+    const helpList = help.createEl('ul', { cls: 'lt-help-list' });
+    helpLines.forEach((line) => helpList.createEl('li', { text: line }));
 
-    new Setting(containerEl)
-      .setName('API 端点 (Endpoint)')
-      .setDesc('OpenAI 兼容接口需包含 /chat/completions 全路径')
+    const section = (title, chip) => {
+      const card = page.createDiv({ cls: 'lt-card' });
+      const head = card.createDiv({ cls: 'lt-card-head' });
+      head.createDiv({ cls: 'lt-card-title', text: title });
+      if (chip) head.createSpan({ cls: 'lt-chip', text: chip });
+      return card.createDiv({ cls: 'lt-card-body' });
+    };
+
+    // ---------- 连接与模型 ----------
+    const conn = section('连接与模型', '01');
+    new Setting(conn)
+      .setName('API 端点（Endpoint）')
+      .setDesc('OpenAI 兼容接口，需要包含完整的 /chat/completions 路径。')
       .addText(text => text
         .setPlaceholder('http://127.0.0.1:11434/v1/chat/completions')
-        .setValue(this.plugin.settings.endpoint)
+        .setValue(plugin.settings.endpoint)
         .onChange(async (v) => {
-          this.plugin.settings.endpoint = v.trim();
-          await this.plugin.saveSettings();
-          this.plugin.resetRefused(); // 端点变更后清空拒翻记录，避免旧记录屏蔽新服务
+          plugin.settings.endpoint = v.trim();
+          await plugin.saveSettings();
+          plugin.resetRefused(); // 端点变更后清空拒翻记录，避免旧记录屏蔽新服务
         }));
 
-    const langSetting = new Setting(containerEl)
-      .setName('目标语言 (Language)')
-      .setDesc('默认简体中文。常用语言可直接下拉选择，其它语言需选择「自定义…」后再手动输入语言名。修改后重新打开设置弹窗生效（各语言翻译缓存独立，互不串用）。填了无法识别的语言名时自动按简体中文翻译。');
-    // 下拉框与输入框上下分布（Obsidian 默认左右并排，这里把控件区改为纵向排列）；
-    // 不设置任何宽度，与 API 端点输入框一样走 Obsidian 默认宽度，保持统一
-    langSetting.controlEl.style.flexDirection = 'column';
-    langSetting.controlEl.style.gap = '6px';
+    const langSetting = new Setting(conn)
+      .setName('目标语言（Language）')
+      .setDesc('默认简体中文。常用语言可直接下拉选择，其它语言选择「自定义…」后手动输入。修改后重新打开设置弹窗生效；各语言翻译缓存独立。填了无法识别的语言名时按简体中文翻译。');
+    langSetting.settingEl.addClass('lt-lang-setting');
     let langText = null;
     let langDd = null;
     langSetting.addDropdown(dd => {
       langDd = dd;
-      const cur = normalizeTargetLang(this.plugin.settings.targetLang);
+      const cur = normalizeTargetLang(plugin.settings.targetLang);
       const hit = COMMON_LANGS.indexOf(cur) >= 0;
       for (const l of COMMON_LANGS) dd.addOption(l, l);
       dd.addOption('__custom__', '自定义…');
       dd.setValue(hit ? cur : '__custom__');
       dd.onChange(async (v) => {
-        if (v === '__custom__') return; // 保持输入框当前值，让用户手动改
-        this.plugin.settings.targetLang = v;
+        if (v === '__custom__') return;
+        plugin.settings.targetLang = v;
         if (langText) langText.setValue(v);
-        await this.plugin.saveSettings();
+        await plugin.saveSettings();
+        plugin.refreshGlossary();
       });
     });
     langSetting.addText(text => {
       langText = text;
       text.setPlaceholder('简体中文')
-        .setValue(this.plugin.settings.targetLang)
+        .setValue(plugin.settings.targetLang)
         .onChange(async (v) => {
           const lang = normalizeTargetLang(v);
-          this.plugin.settings.targetLang = lang;
-          text.setValue(lang); // 无效输入即时回显为「简体中文」
+          plugin.settings.targetLang = lang;
+          text.setValue(lang);
           if (langDd) {
             if (COMMON_LANGS.indexOf(lang) >= 0) langDd.setValue(lang);
             else langDd.setValue('__custom__');
           }
-          await this.plugin.saveSettings();
+          await plugin.saveSettings();
+          plugin.refreshGlossary();
         });
-      // 下拉框与输入框严格等宽：Obsidian 的 select 默认宽度比文本输入框窄（主题内置），
-      // 渲染完成后把输入框的实际宽度同步给下拉框，保证两控件与 API 端点输入框宽度一致
+      // 下拉框与输入框严格等宽（Obsidian 主题默认 select 比输入框窄）。
       const syncWidth = () => {
         if (langDd && text.inputEl && text.inputEl.offsetWidth > 0) {
           langDd.selectEl.style.width = text.inputEl.offsetWidth + 'px';
@@ -2041,161 +2182,205 @@ class SettingsTab extends PluginSettingTab {
       if (!syncWidth()) requestAnimationFrame(syncWidth);
     });
 
-    new Setting(containerEl)
-      .setName('模型 (Model)')
-      .setDesc('调用的模型名称，例如 qwen2.5:7b / deepseek-chat / gpt-4o-mini')
+    new Setting(conn)
+      .setName('模型（Model）')
+      .setDesc('调用的模型名称，例如 qwen2.5:7b / deepseek-chat / gpt-4o-mini。')
       .addText(text => text
         .setPlaceholder('qwen2.5:7b')
-        .setValue(this.plugin.settings.model)
+        .setValue(plugin.settings.model)
         .onChange(async (v) => {
-          this.plugin.settings.model = v.trim();
-          await this.plugin.saveSettings();
-          this.plugin.resetRefused(); // 模型变更后清空拒翻记录，新模型可能愿意翻旧模型拒翻的词
+          plugin.settings.model = v.trim();
+          await plugin.saveSettings();
+          plugin.resetRefused();
         }));
 
-    new Setting(containerEl)
+    new Setting(conn)
       .setName('API Key')
-      .setDesc('非必填，部分本地/免费服务留空也可。输入内容以密码形式显示。')
+      .setDesc('非必填；部分本地或免费服务留空也可。输入内容以密码形式显示，仅保存在本机 data.json。')
       .addText(text => {
         text.inputEl.type = 'password';
-        text.setPlaceholder('sk-... (可留空)')
-          .setValue(this.plugin.settings.apiKey)
+        text.setPlaceholder('sk-...（可留空）')
+          .setValue(plugin.settings.apiKey)
           .onChange(async (v) => {
-            this.plugin.settings.apiKey = v.trim();
-            await this.plugin.saveSettings();
+            plugin.settings.apiKey = v.trim();
+            await plugin.saveSettings();
           });
       });
 
-    new Setting(containerEl)
+    new Setting(conn)
       .setName('测试连接')
       .setDesc('使用当前配置发送一条测试请求，验证端点与模型是否可用。')
       .addButton(btn => btn
         .setButtonText('测试连接')
         .setCta()
         .onClick(async () => {
-          btn.setButtonText('测试中...');
+          btn.setButtonText('测试中…');
           btn.setDisabled(true);
           try {
-            const msg = await this.plugin.testConnection();
-            new Notice('连接成功: ' + msg);
+            const msg = await plugin.testConnection();
+            new Notice('连接成功：' + msg);
           } catch (e) {
-            new Notice('连接失败: ' + e.message);
+            new Notice('连接失败：' + e.message);
           } finally {
             btn.setButtonText('测试连接');
             btn.setDisabled(false);
           }
         }));
 
-    new Setting(containerEl)
+    // ---------- 翻译方式 ----------
+    const mode = section('翻译方式', '02');
+    new Setting(mode)
       .setName('自动翻译')
-      .setDesc('【定制】关闭（默认）：只在点左侧地球图标或下方按钮时翻译，打开设置页不会自动发请求。开启：恢复原版行为，打开设置页 2 秒后自动翻译。')
+      .setDesc('关闭（默认）：只在点击「翻译当前设置页」或执行命令时翻译，打开设置页不会自动发请求。开启：恢复自动模式，打开或切换设置页后约 2 秒自动翻译。')
       .addToggle(toggle => toggle
-        .setValue(this.plugin.settings.autoTranslate === true)
+        .setValue(plugin.settings.autoTranslate === true)
         .onChange(async (v) => {
-          this.plugin.settings.autoTranslate = v;
-          await this.plugin.saveSettings();
+          plugin.settings.autoTranslate = v;
+          await plugin.saveSettings();
         }));
 
-    new Setting(containerEl)
+    new Setting(mode)
       .setName('双语呈现')
-      .setDesc('【定制】开启（默认）：保留英文原文，在后面追加译文，二者对照显示。关闭：译文直接替换原文（原版行为）。切换后建议重新点一次翻译。')
+      .setDesc('开启（默认）：保留英文原文，在其后以橄榄色细线追加译文，二者对照显示。关闭：译文直接替换原文。切换后请重新点一次翻译。')
       .addToggle(toggle => toggle
-        .setValue(this.plugin.settings.bilingualMode !== false)
+        .setValue(plugin.settings.bilingualMode !== false)
         .onChange(async (v) => {
-          this.plugin.settings.bilingualMode = v;
-          await this.plugin.saveSettings();
-          new Notice('已切换' + (v ? '双语呈现' : '替换原文') + '，请重新打开设置页并点地球图标翻译。');
+          plugin.settings.bilingualMode = v;
+          await plugin.saveSettings();
+          new Notice('已切换为' + (v ? '双语呈现' : '替换原文') + '，请重新打开设置页并点「翻译当前设置页」。');
         }));
 
-    new Setting(containerEl)
+    new Setting(mode)
       .setName('翻译当前设置页')
-      .setDesc('【手动入口】立即翻译当前打开的设置弹窗，不修改任何文件。')
+      .setDesc('手动入口：立即翻译当前打开的设置弹窗；也可在命令面板搜索「翻译当前打开的设置页」。')
       .addButton(btn => btn
         .setButtonText('翻译当前设置页')
-        .onClick(() => this.plugin.translateOpenModals(true, 5000)));
+        .onClick(() => plugin.translateOpenModals(true, 5000)));
 
-    new Setting(containerEl)
-      .setName('调试模式')
-      .setDesc('关闭（默认）：不写入任何诊断文件（diag_status / diag_translate / diag_verify / diag_refused），版本横幅静默。开启：恢复全部诊断输出，便于排查问题。')
+    // ---------- 自定义术语 ----------
+    const terms = section('自定义术语表', '03');
+    new Setting(terms)
+      .setName('术语（每行一条）')
+      .setDesc('格式：原文=译文。以 # 开头的行为注释。例如：Conda=环境管理。保存后立即生效，自定义术语优先于模型与内置词条；内置词条同时作为默认回退。')
+      .addTextArea(text => {
+        text.inputEl.rows = 6;
+        text.setPlaceholder('Conda=环境管理\nOpenCode=开放代码\n# 以 # 开头为注释')
+          .setValue(plugin.settings.customTerms || '')
+          .onChange(async (v) => {
+            plugin.settings.customTerms = v;
+            await plugin.saveSettings();
+            plugin.refreshGlossary();
+          });
+      });
+
+    // ---------- 性能与诊断 ----------
+    const perf = section('性能与诊断', '04');
+    new Setting(perf)
+      .setName('流式输出（Stream）')
+      .setDesc('默认开启：用 fetch 增量读取 SSE，连接持续保活，翻译量大时不易超时；关闭则走 requestUrl 非流式（超时随批大小自适应）。端点不支持流式或受 CORS 限制时会自动回退非流式。')
       .addToggle(toggle => toggle
-        .setValue(this.plugin.settings.debugMode)
+        .setValue(plugin.settings.stream !== false)
         .onChange(async (v) => {
-          this.plugin.settings.debugMode = v;
-          await this.plugin.saveSettings();
+          plugin.settings.stream = v;
+          await plugin.saveSettings();
         }));
 
-    new Setting(containerEl)
-      .setName('流式输出 (Stream)')
-      .setDesc('默认开启。开启后用 fetch 增量读取 SSE，连接持续保活、翻译量大时不易超时；关闭则走 requestUrl 非流式（超时随批大小自适应）。若端点不支持流式或受 CORS 限制失败，插件会自动回退非流式。')
-      .addToggle(toggle => toggle
-        .setValue(this.plugin.settings.stream !== false)
-        .onChange(async (v) => {
-          this.plugin.settings.stream = v;
-          await this.plugin.saveSettings();
-        }));
-
-    new Setting(containerEl)
-      .setName('请求超时 (秒)')
-      .setDesc('0 = 自适应（流式上限 5 分钟、非流式随批大小，约 20s 起、每条 +0.6s）。填入正数（如 120）则作为流式与非流式两种模式的统一硬上限；建议不要设得过小，否则翻译量大仍会超时。')
+    new Setting(perf)
+      .setName('请求超时（秒）')
+      .setDesc('0 = 自适应（流式上限 5 分钟，非流式约 20 秒起、每条 +0.6 秒）。填入正数（如 120）则作为两种模式的统一硬上限；建议不要设得过小。')
       .addText(text => {
         text.inputEl.type = 'number';
         text.inputEl.min = '0';
         text.inputEl.step = '10';
-        text.setPlaceholder('0 (自适应)')
-          .setValue(String(this.plugin.settings.timeoutSec || 0))
+        text.setPlaceholder('0（自适应）')
+          .setValue(String(plugin.settings.timeoutSec || 0))
           .onChange(async (v) => {
             const n = parseInt(v, 10);
-            this.plugin.settings.timeoutSec = (Number.isFinite(n) && n > 0) ? n : 0;
-            await this.plugin.saveSettings();
+            plugin.settings.timeoutSec = (Number.isFinite(n) && n > 0) ? n : 0;
+            await plugin.saveSettings();
           });
       });
 
-    new Setting(containerEl)
+    new Setting(perf)
       .setName('每批翻译条数')
-      .setDesc('单次请求发送给模型的文本条数。本地小模型（如 hy3）对大批量易返回纯文本无 JSON 或超时；超过此值会自动拆分为多个子批逐批翻译，单批失败自动缩小重试。默认 25；模型更强可调大（更少请求、更省 token），更弱可调小（如 10~15）。')
+      .setDesc('单次请求发给模型的文本条数，默认 25。本地小模型对大批量容易返回纯文本或超时；超过此值会自动拆成子批逐批翻译，单批失败自动缩小重试。模型更强可调大以省 token，较弱可调小到 10~15。')
       .addText(text => {
         text.inputEl.type = 'number';
         text.inputEl.min = '1';
         text.inputEl.step = '5';
         text.setPlaceholder('25')
-          .setValue(String(this.plugin.settings.batchSize || 25))
+          .setValue(String(plugin.settings.batchSize || 25))
           .onChange(async (v) => {
             const n = parseInt(v, 10);
-            this.plugin.settings.batchSize = (Number.isFinite(n) && n >= 1) ? n : 25;
-            await this.plugin.saveSettings();
+            plugin.settings.batchSize = (Number.isFinite(n) && n >= 1) ? n : 25;
+            await plugin.saveSettings();
           });
       });
 
-    new Setting(containerEl)
-      .setName('推理强度 (Reasoning)')
-      .setDesc('仅对推理模型有效（如 nemotron-3.5-lightning）。此类模型会在每条翻译前做长篇思考，占 90% token、常致 300s 超时。选「最少/关闭」可大幅压低或关闭推理、显著加速翻译；插件默认已设为「最少推理 (minimal)」，无需手动改。若你的接口不支持该参数会被 400 拒绝，届时自动关闭并对整批重试一次（翻译仍正常，仅不省推理）。想完全跟随服务默认可改回「不发送」。')
+    new Setting(perf)
+      .setName('推理强度（Reasoning）')
+      .setDesc('仅对推理模型有效（如 nemotron-3.5-lightning）。此类模型会在每条翻译前长篇思考，占用大量 token 并导致超时。默认「最少推理」已大幅压低思考；接口不支持该参数时会自动关闭并整批重试一次。')
       .addDropdown(dd => dd
         .addOption('auto', '不发送（跟随服务默认）')
-        .addOption('low', '轻度推理 (low)')
-        .addOption('minimal', '最少推理 (minimal) — 默认')
-        .addOption('none', '关闭推理 (none)')
-        .setValue(this.plugin.settings.reasoningEffort || 'auto')
+        .addOption('low', '轻度推理（low）')
+        .addOption('minimal', '最少推理（minimal）— 默认')
+        .addOption('none', '关闭推理（none）')
+        .setValue(plugin.settings.reasoningEffort || 'auto')
         .onChange(async (v) => {
-          this.plugin.settings.reasoningEffort = v || 'auto';
-          // 切换推理强度时重置「接口不支持」标记，使其重新尝试发送
-          this.plugin._reasoningUnsupported = false;
-          await this.plugin.saveSettings();
+          plugin.settings.reasoningEffort = v || 'auto';
+          plugin._reasoningUnsupported = false;
+          await plugin.saveSettings();
         }));
 
-    new Setting(containerEl)
+    new Setting(perf)
+      .setName('调试模式')
+      .setDesc('关闭（默认）：不写入任何诊断文件（diag_status / diag_translate / diag_verify / diag_refused），版本横幅静默。开启：恢复全部诊断输出，便于排查问题。')
+      .addToggle(toggle => toggle
+        .setValue(plugin.settings.debugMode)
+        .onChange(async (v) => {
+          plugin.settings.debugMode = v;
+          await plugin.saveSettings();
+        }));
+
+    new Setting(perf)
       .setName('诊断 DOM 结构')
-      .setDesc('若一直识别不到待翻译区域，请点击开始诊断按钮，把当前页面关键元素数量写入diag.txt（重点看顶部「跨窗口 document 探测」一节，会报告设置窗口的 document 是否被本插件探测到），便于定位问题。')
+      .setDesc('若一直识别不到待翻译区域，点击「开始诊断」，把当前页面关键元素数量写入 diag.txt（重点查看顶部「跨窗口 document 探测」一节）。')
       .addButton(btn => btn
         .setButtonText('开始诊断')
-        .onClick(() => void this.plugin.diagnoseDom()));
+        .onClick(() => void plugin.diagnoseDom()));
 
-    const tk = this.plugin._tokens || { prompt: 0, completion: 0, total: 0, calls: 0 };
-    new Setting(containerEl)
-      .setName('累计 Token 消耗（本次会话）')
-      .setDesc('合计 ' + tk.total + ' tokens，模型调用 ' + tk.calls + ' 次。翻译缓存已持久化到 cache.json，重启 Obsidian 后复用、不再重复消耗。重新打开本页或点击刷新统计按键可刷新数据。')
-      .addButton(btn => btn
-        .setButtonText('刷新统计')
-        .onClick(() => this.display()));
+    // ---------- 运行状态 ----------
+    const stats = section('运行状态', '05');
+    const tk = plugin._tokens || { prompt: 0, completion: 0, total: 0, calls: 0 };
+    const cs = plugin.cacheStats ? plugin.cacheStats() : { total: 0, current: 0, refused: 0 };
+    const grid = stats.createDiv({ cls: 'lt-stats' });
+    const stat = (label, value, note) => {
+      const cell = grid.createDiv({ cls: 'lt-stat' });
+      cell.createDiv({ cls: 'lt-stat-label', text: label });
+      cell.createDiv({ cls: 'lt-stat-value', text: String(value) });
+      if (note) cell.createDiv({ cls: 'lt-stat-note', text: note });
+    };
+    stat('累计 Token', tk.total, '本次会话共调用 ' + tk.calls + ' 次');
+    stat('缓存条目', cs.total, '当前语言 ' + cs.current + ' 条');
+    stat('拒翻词', cs.refused, '已跳过不再请求');
+    stat('请求明细', tk.prompt + ' / ' + tk.completion, '提示 / 完成');
+
+    const actions = stats.createDiv({ cls: 'lt-actions' });
+    const refreshBtn = actions.createEl('button', { cls: 'lt-btn', text: '刷新统计' });
+    refreshBtn.addEventListener('click', () => this.display());
+    const clearCacheBtn = actions.createEl('button', { cls: 'lt-btn', text: '清空翻译缓存' });
+    clearCacheBtn.addEventListener('click', () => { plugin.clearTranslationCache(); this.display(); });
+    const clearRefusedBtn = actions.createEl('button', { cls: 'lt-btn lt-btn-ghost', text: '清空拒翻记录' });
+    clearRefusedBtn.addEventListener('click', () => {
+      plugin.resetRefused();
+      new Notice('拒翻记录已清空。');
+      this.display();
+    });
+
+    stats.createDiv({ cls: 'lt-footnote', text: '缓存与设置保存在本插件目录：cache.json / refused.json / data.json。清空缓存不会删除术语表与端点配置。' });
+
+    // ---------- 页脚 ----------
+    page.createDiv({ cls: 'lt-footer', text: 'LLM Settings Translator v' + PLUGIN_VERSION + ' · 只翻译设置界面，不触碰笔记正文' });
   }
 }
 

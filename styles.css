@@ -1,0 +1,516 @@
+/* ==================================================================
+   LLM Settings Translator — 复古怀旧风 · Retro Vintage
+   ------------------------------------------------------------------
+   奶油纸底、棕褐油墨、衬线宽字距标题、2px 粗边框、无投影。
+   所有交互只改变颜色与描边，不做位移或缩放；过渡 300ms ease-out。
+   ================================================================== */
+
+.llm-translator-settings {
+	--lt-sepia: #8b4513;
+	--lt-sepia-deep: #6a3410;
+	--lt-cream: #f5e6d3;
+	--lt-card: #faf0e2;
+	--lt-paper: #fbf3e6;
+	--lt-brick: #c94c4c;
+	--lt-forest: #2e4a3f;
+	--lt-sand: #d4a373;
+	--lt-olive: #816904;
+	--lt-ink: #6b3713;
+	--lt-ink-muted: #855a34;
+	--lt-ink-faint: #9a7550;
+	--lt-line: rgba(139, 69, 19, 0.25);
+	--lt-line-strong: rgba(139, 69, 19, 0.4);
+	--lt-font-display: "Playfair Display", Georgia, "Songti SC", "SimSun", "Noto Serif SC", serif;
+	--lt-font-body: "Inter", "PingFang SC", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+	--lt-tracking: 0.16em;
+	--lt-ease: 300ms ease-out;
+
+	/* 在设置页内改写 Obsidian 的主题变量，原生控件也融入纸面。 */
+	--background-primary: var(--lt-paper);
+	--background-primary-alt: var(--lt-card);
+	--background-secondary: var(--lt-cream);
+	--background-modifier-border: var(--lt-line);
+	--background-modifier-border-hover: var(--lt-line-strong);
+	--background-modifier-hover: rgba(139, 69, 19, 0.08);
+	--text-normal: var(--lt-ink);
+	--text-muted: var(--lt-ink-muted);
+	--text-faint: var(--lt-ink-faint);
+	--text-accent: var(--lt-sepia);
+	--text-accent-hover: var(--lt-sepia-deep);
+	--text-error: var(--lt-brick);
+	--interactive-accent: var(--lt-sepia);
+	--interactive-accent-hover: var(--lt-sepia-deep);
+	--radius-s: 4px;
+	--radius-m: 4px;
+	--radius-l: 4px;
+	--shadow-s: none;
+	--shadow-l: none;
+
+	background: var(--lt-cream);
+	color: var(--lt-ink);
+	font-family: var(--lt-font-body);
+	font-size: 15px;
+	line-height: 1.65;
+	accent-color: var(--lt-sepia);
+	padding: 28px 32px 40px;
+}
+
+.llm-translator-settings *,
+.llm-translator-settings::before,
+.llm-translator-settings::after {
+	box-sizing: border-box;
+}
+
+.lt-page {
+	display: flex;
+	flex-direction: column;
+	gap: 24px;
+	width: 100%;
+	max-width: 1120px;
+	margin: 0 auto;
+}
+
+/* ---------- 刊头 ---------- */
+
+.lt-masthead {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+
+.lt-kicker {
+	color: var(--lt-olive);
+	font-size: 13px;
+	font-weight: 500;
+	line-height: 1.4;
+	letter-spacing: var(--lt-tracking);
+	text-transform: uppercase;
+}
+
+.lt-title {
+	margin: 0;
+	color: var(--lt-sepia);
+	font-family: var(--lt-font-display);
+	font-size: clamp(28px, 4vw, 40px);
+	font-weight: 900;
+	line-height: 1.15;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+}
+
+.lt-meta {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 12px;
+	margin-top: 2px;
+}
+
+.lt-stamp {
+	display: inline-block;
+	padding: 4px 12px;
+	border-radius: 999px;
+	background: var(--lt-olive);
+	color: var(--lt-cream);
+	font-size: 12px;
+	font-weight: 500;
+	line-height: 1.4;
+	letter-spacing: var(--lt-tracking);
+	text-transform: uppercase;
+	box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+.lt-meta-text {
+	color: var(--lt-ink-muted);
+	font-size: 13px;
+	letter-spacing: 0.08em;
+}
+
+.lt-ticker {
+	height: 14px;
+	margin-top: 6px;
+	border: 2px solid var(--lt-sepia);
+	border-radius: 2px;
+	background-color: var(--lt-cream);
+	background-image: radial-gradient(var(--lt-sepia) 1px, transparent 1.4px);
+	background-size: 8px 8px;
+	background-position: center;
+	opacity: 0.9;
+}
+
+/* ---------- 纸面卡片 ---------- */
+
+.lt-card {
+	padding: 24px 32px;
+	background: var(--lt-card);
+	border: 2px solid var(--lt-line);
+	border-radius: 4px;
+	box-shadow: none;
+	transition: border-color var(--lt-ease);
+}
+
+.lt-card:hover {
+	border-color: var(--lt-line-strong);
+}
+
+.lt-card-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 12px;
+	padding-bottom: 12px;
+	border-bottom: 2px solid var(--lt-line);
+}
+
+.lt-card-title {
+	color: var(--lt-sepia);
+	font-family: var(--lt-font-display);
+	font-size: 18px;
+	font-weight: 700;
+	line-height: 1.25;
+	letter-spacing: 0.12em;
+	text-transform: uppercase;
+}
+
+.lt-chip {
+	flex-shrink: 0;
+	padding: 2px 10px;
+	border: 2px solid rgba(129, 105, 4, 0.45);
+	border-radius: 999px;
+	color: var(--lt-olive);
+	font-size: 12px;
+	font-weight: 500;
+	line-height: 1.5;
+	letter-spacing: var(--lt-tracking);
+	text-transform: uppercase;
+}
+
+.lt-card-body {
+	display: flex;
+	flex-direction: column;
+}
+
+/* ---------- 使用说明 ---------- */
+
+.lt-help-list {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	margin: 16px 0 0;
+	padding: 0;
+	list-style: none;
+}
+
+.lt-help-list li {
+	position: relative;
+	padding-left: 20px;
+	color: var(--lt-ink);
+	font-size: 14px;
+	line-height: 1.65;
+}
+
+.lt-help-list li::before {
+	content: "◆";
+	position: absolute;
+	top: 0;
+	left: 0;
+	color: var(--lt-olive);
+	font-size: 10px;
+	line-height: 2.1;
+}
+
+/* ---------- 设置行 ---------- */
+
+.llm-translator-settings .setting-item {
+	padding: 16px 0;
+	border-top: 1px dashed var(--lt-line);
+}
+
+.llm-translator-settings .setting-item:first-child {
+	border-top: none;
+	padding-top: 16px;
+}
+
+.llm-translator-settings .setting-item-name {
+	color: var(--lt-sepia);
+	font-family: var(--lt-font-display);
+	font-size: 16px;
+	font-weight: 700;
+	line-height: 1.4;
+	letter-spacing: 0.02em;
+}
+
+.llm-translator-settings .setting-item-description {
+	color: var(--lt-ink-muted);
+	font-family: var(--lt-font-body);
+	font-size: 14px;
+	line-height: 1.65;
+}
+
+.llm-translator-settings .setting-item-info {
+	margin-right: 24px;
+}
+
+.llm-translator-settings .setting-item-control {
+	flex-shrink: 0;
+}
+
+.lt-lang-setting .setting-item-control {
+	flex-direction: column;
+	align-items: stretch;
+	gap: 8px;
+}
+
+/* 说明页（关于）不显示额外标题装饰 */
+.llm-translator-settings .setting-item-heading .setting-item-name {
+	color: var(--lt-sepia);
+}
+
+/* ---------- 输入控件 ---------- */
+
+.llm-translator-settings :is(
+	input[type="text"],
+	input[type="search"],
+	input[type="number"],
+	input[type="password"],
+	input[type="url"],
+	textarea,
+	select
+) {
+	padding: 6px 10px;
+	background-color: var(--lt-paper);
+	color: var(--lt-ink);
+	border: 2px solid var(--lt-line);
+	border-radius: 4px;
+	font-family: var(--lt-font-body);
+	font-size: 14px;
+	line-height: 1.5;
+	box-shadow: none;
+	transition: border-color var(--lt-ease), background-color var(--lt-ease);
+}
+
+.llm-translator-settings :is(
+	input[type="text"],
+	input[type="search"],
+	input[type="number"],
+	input[type="password"],
+	input[type="url"],
+	textarea,
+	select
+):focus {
+	border-color: var(--lt-sepia);
+	box-shadow: inset 0 0 0 1px var(--lt-sepia);
+	outline: none;
+}
+
+.llm-translator-settings :is(input, textarea)::placeholder {
+	color: var(--lt-ink-faint);
+}
+
+.llm-translator-settings textarea {
+	min-height: 7rem;
+	resize: vertical;
+	line-height: 1.65;
+}
+
+.llm-translator-settings select {
+	padding-right: 24px;
+}
+
+/* ---------- 凸版按钮 ---------- */
+
+.llm-translator-settings button:not(:where(.clickable-icon, .modal-close-button)),
+.llm-translator-settings .lt-btn {
+	padding: 10px 20px;
+	background-color: var(--lt-sepia);
+	color: var(--lt-cream);
+	border: 2px solid var(--lt-sepia);
+	border-radius: 4px;
+	font-family: var(--lt-font-body);
+	font-size: 13px;
+	font-weight: 500;
+	line-height: 1.4;
+	letter-spacing: var(--lt-tracking);
+	text-transform: uppercase;
+	box-shadow: none;
+	cursor: pointer;
+	transition: background-color var(--lt-ease), border-color var(--lt-ease), color var(--lt-ease), opacity var(--lt-ease);
+}
+
+.llm-translator-settings button:not(:where(.clickable-icon, .modal-close-button)):hover,
+.llm-translator-settings .lt-btn:hover {
+	background-color: var(--lt-sepia-deep);
+	border-color: var(--lt-sepia-deep);
+	color: var(--lt-cream);
+}
+
+.llm-translator-settings button:not(:where(.clickable-icon, .modal-close-button)):active,
+.llm-translator-settings .lt-btn:active {
+	background-color: transparent;
+	color: var(--lt-sepia);
+}
+
+.llm-translator-settings button:not(:where(.clickable-icon, .modal-close-button)):disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+
+.llm-translator-settings .lt-btn-ghost {
+	background-color: transparent;
+	color: var(--lt-sepia);
+	border-color: var(--lt-sepia);
+}
+
+.llm-translator-settings .lt-btn-ghost:hover {
+	background-color: rgba(139, 69, 19, 0.08);
+	color: var(--lt-sepia);
+}
+
+.llm-translator-settings button:focus-visible,
+.llm-translator-settings .lt-btn:focus-visible,
+.llm-translator-settings :is(input, textarea, select):focus-visible {
+	outline: 2px solid var(--lt-sepia);
+	outline-offset: 2px;
+}
+
+/* ---------- 拨动开关 ---------- */
+
+.llm-translator-settings .checkbox-container {
+	background-color: rgba(139, 69, 19, 0.22);
+	box-shadow: inset 0 0 0 2px var(--lt-line-strong);
+	transition: background-color var(--lt-ease);
+}
+
+.llm-translator-settings .checkbox-container.is-enabled {
+	background-color: var(--lt-sepia);
+	box-shadow: inset 0 0 0 2px var(--lt-sepia);
+}
+
+.llm-translator-settings .checkbox-container::after {
+	background-color: var(--lt-card);
+}
+
+/* ---------- 运行状态 ---------- */
+
+.lt-stats {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 16px;
+	margin: 16px 0;
+}
+
+.lt-stat {
+	min-width: 0;
+	padding: 16px;
+	background: var(--lt-paper);
+	border: 2px solid var(--lt-line);
+	border-radius: 4px;
+	transition: border-color var(--lt-ease);
+}
+
+.lt-stat:hover {
+	border-color: var(--lt-line-strong);
+}
+
+.lt-stat-label {
+	margin-bottom: 6px;
+	color: var(--lt-olive);
+	font-size: 12px;
+	font-weight: 500;
+	line-height: 1.4;
+	letter-spacing: var(--lt-tracking);
+	text-transform: uppercase;
+}
+
+.lt-stat-value {
+	color: var(--lt-sepia);
+	font-family: var(--lt-font-display);
+	font-size: 22px;
+	font-weight: 700;
+	line-height: 1.25;
+	overflow-wrap: anywhere;
+}
+
+.lt-stat-note {
+	margin-top: 4px;
+	color: var(--lt-ink-muted);
+	font-size: 12px;
+	line-height: 1.5;
+}
+
+.lt-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 12px;
+}
+
+.lt-footnote {
+	margin-top: 16px;
+	padding-top: 12px;
+	border-top: 1px dashed var(--lt-line);
+	color: var(--lt-ink-faint);
+	font-size: 13px;
+	line-height: 1.65;
+}
+
+.lt-footer {
+	padding-top: 16px;
+	border-top: 2px dotted var(--lt-line-strong);
+	color: var(--lt-ink-muted);
+	font-family: var(--lt-font-display);
+	font-size: 13px;
+	letter-spacing: 0.1em;
+	text-align: center;
+}
+
+/* ---------- 注入到其它设置界面的译文 ---------- */
+
+.llm-bilingual-zh {
+	margin-left: 0.45em;
+	padding-left: 0.45em;
+	border-left: 2px solid rgba(129, 105, 4, 0.55);
+	color: #6e5a03;
+	font-size: 0.92em;
+	font-weight: 400;
+	line-height: 1.5;
+}
+
+.theme-dark .llm-bilingual-zh {
+	border-left-color: rgba(212, 163, 115, 0.65);
+	color: #d9b98c;
+}
+
+/* ---------- 响应式与减少动态效果 ---------- */
+
+@media (max-width: 720px) {
+	.llm-translator-settings {
+		padding: 16px 14px 28px;
+	}
+
+	.lt-card {
+		padding: 16px 20px;
+	}
+
+	.lt-stats {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 12px;
+	}
+
+	.llm-translator-settings .setting-item {
+		flex-wrap: wrap;
+		gap: 8px;
+	}
+
+	.llm-translator-settings .setting-item-info {
+		margin-right: 0;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.llm-translator-settings,
+	.llm-translator-settings * {
+		transition-duration: 0.01ms !important;
+		animation-duration: 0.01ms !important;
+	}
+}

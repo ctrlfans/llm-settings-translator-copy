@@ -33,6 +33,7 @@ jobs:
           subject-path: |
             main.js
             manifest.json
+            styles.css
 
       - name: Create release
         env:
@@ -43,4 +44,4 @@ jobs:
             --title="$tag" \
             --latest \
             --notes "Release $tag of LLM Settings Translator. Cross-platform settings-modal translator powered by any OpenAI-compatible LLM. See the README for installation and usage." \
-            main.js manifest.json
+            main.js manifest.json styles.css
